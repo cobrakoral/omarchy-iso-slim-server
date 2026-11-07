@@ -410,7 +410,7 @@ class PrepareInstallTargetTest(unittest.TestCase):
 
     def test_protected_checks_real_mounts_then_image(self):
         ctx = types.SimpleNamespace(
-            is_protected=True, target=Path("/mnt"), omarchy_install={"storage": {"luks_uuid": "dead-beef"}},
+            is_protected=True, target=Path("/mnt"), state={}, omarchy_install={"storage": {"luks_uuid": "dead-beef"}},
             user_configuration={"disk_config": {"config_type": "pre_mounted_config"}},
         )
         phases_impl.prepare_install_target(ctx)
@@ -434,6 +434,7 @@ class VerifyPreMountedRootEmptyTest(unittest.TestCase):
         self.ctx = types.SimpleNamespace(
             is_protected=True, target=Path("/mnt"), state_dir=Path(tmp.name) / "state",
             omarchy_install={"storage": {"luks_uuid": "dead-beef"}},
+            state={},
             user_configuration={"disk_config": {"config_type": "pre_mounted_config"}},
         )
         self.calls = []
@@ -484,11 +485,13 @@ class VerifyPreMountedRootEmptyTest(unittest.TestCase):
     def test_configurators_fresh_filesystem_passes(self):
         self.check(self.FRESH)
         self.assertEqual(self.calls[-1][0], "umount")
+        self.assertEqual(self.ctx.state["verified_protected_target"], self.ctx.target)
 
     def test_file_in_home_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, r"@home/emir/notes.txt.*fresh"):
             self.check(self.FRESH + ["@home/emir/notes.txt"])
         self.assertEqual(self.calls[-1][0], "umount")
+        self.assertNotIn("verified_protected_target", self.ctx.state)
 
     def test_other_subvolume_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, r"found @snapshots\b"):

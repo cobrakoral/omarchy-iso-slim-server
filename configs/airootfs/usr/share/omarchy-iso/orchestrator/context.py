@@ -42,6 +42,7 @@ class InstallContext:
     arch_config_path: Path
     omarchy_install: dict[str, Any]
     defer_provisioning: bool = False
+    encrypt: bool = True
     # An OEM's bundle (omarchy-iso-make --oem-config, --oem-script). Its
     # branding and agreement are for the owner a deferred install hands the
     # machine to, so no other install takes it.
@@ -154,6 +155,8 @@ class InstallContext:
             arch_config_path=arch_config_path,
             omarchy_install=omarchy_install,
             defer_provisioning=defer_provisioning,
+            encrypt=(Path(os.environ["OMARCHY_INSTALL_ENCRYPT_FILE"]).read_text().strip().lower() in ("true", "yes", "1")
+                     if omarchy_install.get("edition") == "server" and os.environ.get("OMARCHY_INSTALL_ENCRYPT_FILE") else True),
             oem_dir=_optional_path(os.environ.get("OMARCHY_INSTALL_OEM_DIR")) if defer_provisioning else None,
             region=region,
             state_dir=state_dir,

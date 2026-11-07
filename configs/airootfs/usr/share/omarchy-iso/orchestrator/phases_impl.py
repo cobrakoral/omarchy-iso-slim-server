@@ -244,7 +244,14 @@ def _root_image() -> Path:
 ROOT_IMAGE_REQUIRED_PACKAGES = ("omarchy-keyring",)
 
 
+def _server_edition() -> bool:
+    marker = Path("/etc/omarchy-edition")
+    return marker.is_file() and marker.read_text().strip() == "server"
+
+
 def _root_image_required_packages() -> list[str]:
+    if _server_edition():
+        return [*ROOT_IMAGE_REQUIRED_PACKAGES, "omarchy-server", "snapper", "openssh"]
     return [
         *ROOT_IMAGE_REQUIRED_PACKAGES,
         _omarchy_runtime_package(),
@@ -305,6 +312,10 @@ def prepare_live(ctx: InstallContext) -> None:
         _start_target_keyring_init(ctx, keyrings_dir=LIVE_KEYRINGS_DIR)
 
     _stage_qualcomm_firmware()
+    load_install_config(ctx)
+
+
+def load_install_config(ctx: InstallContext) -> None:
     info("› loading configurator output")
     with _time_step("LIVE.load_arch_config"):
         ctx.state["arch_config_handler"] = arch.load_arch_config(
@@ -314,6 +325,10 @@ def prepare_live(ctx: InstallContext) -> None:
 
 
 def _release_install_disk(ctx: InstallContext) -> None:
+    release_install_disk(ctx)
+
+
+def release_install_disk(ctx: InstallContext, disk_seq: int | None = None) -> None:
     """Release the disk being wiped. This wipes the signatures on it, so it
     runs after everything that can refuse the install."""
     disk = _install_disk(ctx)
@@ -321,7 +336,10 @@ def _release_install_disk(ctx: InstallContext) -> None:
         return
     info(f"› cleaning up holders on install disk: {disk}")
     with _time_step("LIVE.cleanup_disk"):
-        result = capture(["omarchy-iso-cleanup-disk", disk])
+        cmd = ["omarchy-iso-cleanup-disk"]
+        if disk_seq is not None:
+            cmd.extend(["--disk-seq", str(disk_seq)])
+        result = capture([*cmd, disk])
     for line in (result.stdout + result.stderr).splitlines():
         info(f"  {line}")
     if result.returncode != 0:
@@ -347,7 +365,7 @@ def _install_disk(ctx: InstallContext) -> str | None:
 # from the target's limine package.
 # ─────────────────────────────────────────────────────────────────────────────
 
-def prepare_install_target(ctx: InstallContext) -> None:
+def prepare_install_target(ctx: InstallContext, *, server: bool = False) -> None:
     """Everything that can fail before the disk is touched. The next phase
     partitions, formats and encrypts as its first step, and a failure after
     that leaves a wiped and encrypted disk with no system on it: so the
@@ -368,11 +386,13 @@ def prepare_install_target(ctx: InstallContext) -> None:
         # The protected layout exists already; check the real mounts.
         _, device = _root_image_target_mounts(ctx.target)
         verify_pre_mounted_root_empty(ctx, device)
+        ctx.state["verified_protected_target"] = ctx.target
     else:
         verify_root_image_layout(ctx.user_configuration.get("disk_config") or {})
-        verify_disk_encryption(ctx)
+        if not server or ctx.encrypt:
+            verify_disk_encryption(ctx)
     verify_install_medium(ctx)
-    if not ctx.is_protected:
+    if not ctx.is_protected and not server:
         _release_install_disk(ctx)
 
 
@@ -734,6 +754,7 @@ def arch_install_system(ctx: InstallContext) -> None:
                     config,
                     throwaway_root_fs=True,
                     skip_root_btrfs=skip_root_btrfs,
+                    pre_partition=ctx.state.get("pre_partition_check"),
                 )
             if deferred_keyslots:
                 ctx.state["luks_deferred_keyslots"] = deferred_keyslots
@@ -801,7 +822,7 @@ def arch_install_system(ctx: InstallContext) -> None:
             # arch_install_system was invoked directly). No-op if already running.
             _start_target_keyring_init(ctx)
 
-            if not pre_mounted:
+            if not pre_mounted and (not _server_edition() or ctx.encrypt):
                 installer.generate_key_files()
 
             if config.mirror_config:
@@ -892,7 +913,7 @@ def arch_install_system(ctx: InstallContext) -> None:
                 # is a pacman run only for a kernel the image does not hold (linux-t2).
                 missing_headers = arch.target_missing_packages(
                     installer.target, [f"{kernel}-headers" for kernel in config.kernels])
-                if missing_headers:
+                if missing_headers and not _server_edition():
                     with _time_step(f"STEP.kernel_headers ({' '.join(missing_headers)})"):
                         installer.add_additional_packages(missing_headers)
 
@@ -3218,33 +3239,41 @@ def _mask_mkinitcpio_pacman_hooks(
     """
     hooks_dir = root / "etc/pacman.d/hooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
+    masks = ctx.state.setdefault("pacman_hook_masks", {})
     for name in names:
         path = hooks_dir / name
-        backup = hooks_dir / f"{name}.omarchy-backup"
         if _is_devnull_symlink(path):
             continue
+        backup = None
         if path.exists() or path.is_symlink():
-            backup.unlink(missing_ok=True)
+            backup = hooks_dir / f"{name}.omarchy-backup"
+            if backup.exists() or backup.is_symlink():
+                raise RuntimeError(f"Existing Pacman hook backup needs recovery: {backup}")
+        masks[path] = backup
+        if backup is not None:
             path.rename(backup)
         path.symlink_to("/dev/null")
 
 
 def _unmask_mkinitcpio_pacman_hooks(
     ctx: InstallContext,
-    root: Path = Path("/"),
+    root: Path | None = Path("/"),
     names: tuple[str, ...] = DEFERRED_BOOT_HOOKS,
 ) -> None:
-    hooks_dir = root / "etc/pacman.d/hooks"
-    for name in names:
-        path = hooks_dir / name
-        backup = hooks_dir / f"{name}.omarchy-backup"
+    masks = ctx.state.get("pacman_hook_masks", {})
+    paths = list(masks) if root is None else [root / "etc/pacman.d/hooks" / name for name in names]
+    for path in paths:
+        if path not in masks:
+            continue
+        backup = masks[path]
         try:
             if _is_devnull_symlink(path):
                 path.unlink()
-            if backup.exists() or backup.is_symlink():
+            if backup is not None and (backup.exists() or backup.is_symlink()):
                 backup.rename(path)
+            del masks[path]
         except OSError as exc:
-            info(f"warning: failed to restore pacman hook mask for {name}: {exc}")
+            info(f"warning: failed to restore pacman hook mask for {path.name}: {exc}")
 
 
 def _write_region_marker(ctx: InstallContext) -> None:
@@ -6592,7 +6621,8 @@ def _tailscale_authkey(path: Path) -> str:
 def validate_boot(ctx: InstallContext) -> None:
     _join_efi_boot_register(ctx)
     _assert_boot_hooks_restored(ctx)
-    _validate_kernel_headers(ctx)
+    if not _server_edition():
+        _validate_kernel_headers(ctx)
 
     boot = _boot_intent(ctx)
     storage = _storage_intent(ctx)
@@ -6722,7 +6752,8 @@ def _validate_limine_boot(ctx: InstallContext, boot: dict, storage: dict, esp_mo
 
     # cryptdevice= has to reach the next limine-mkinitcpio rebuild: through
     # the entry in limine.conf, or through /etc/kernel/cmdline.
-    if "cryptdevice=" not in limine_conf_text and "cryptdevice=" not in kernel_cmdline.read_text():
+    encrypted = not _server_edition() or ctx.encrypt
+    if encrypted and "cryptdevice=" not in limine_conf_text and "cryptdevice=" not in kernel_cmdline.read_text():
         raise RuntimeError(f"Encrypted install but neither {limine_conf} nor {kernel_cmdline} has cryptdevice=")
 
     default_limine = ctx.target / "etc" / "default" / "limine"
@@ -6736,7 +6767,7 @@ def _validate_limine_boot(ctx: InstallContext, boot: dict, storage: dict, esp_mo
             raise RuntimeError(f"{limine_binary} missing or empty")
 
         if not _limine_uki_enabled(config_text):
-            _validate_linux_boot_entry(esp_mount, limine_conf_text)
+            _validate_linux_boot_entry(esp_mount, limine_conf_text, encrypted=encrypted)
         else:
             # Hardware packages (omarchy-hw-intel-ptl, …) can swap the configured
             # kernel out mid-install, so trust what's on disk over what we asked
@@ -6896,7 +6927,7 @@ def _validate_platform_boot_entries(limine_conf_text: str, arm_platform: str, ke
             )
 
 
-def _validate_linux_boot_entry(esp_mount: Path, config_text: str) -> None:
+def _validate_linux_boot_entry(esp_mount: Path, config_text: str, encrypted: bool = True) -> None:
     """Check the kernel and initramfs that limine-entry-tool copied to the ESP."""
     # limine-entry-tool writes an indented //<kernel> entry per kernel under
     # /+Omarchy; deeper entries belong to snapshots.
@@ -6921,7 +6952,7 @@ def _validate_linux_boot_entry(esp_mount: Path, config_text: str) -> None:
         cmdline = re.search(r"(?m)^\s*cmdline:\s*(.*)$", entry)
         if not cmdline or not re.search(r"(?:^|\s)root=\S+", cmdline.group(1)):
             continue
-        if not re.search(r"(?:^|\s)cryptdevice=\S+", cmdline.group(1)):
+        if encrypted and not re.search(r"(?:^|\s)cryptdevice=\S+", cmdline.group(1)):
             continue
         kernel = re.findall(r"(?m)^\s*path:\s*(\S+)\s*$", entry)
         modules = re.findall(r"(?m)^\s*module_path:\s*(\S+)\s*$", entry)
@@ -7071,7 +7102,7 @@ def _assert_boot_hooks_restored(ctx: InstallContext) -> None:
     restores it in a finally, but a mask that survived would be invisible until
     the first kernel update shipped a UKI-less boot. Repair, then insist.
     """
-    cleanup_target_hook_masks(ctx)
+    _unmask_mkinitcpio_pacman_hooks(ctx, ctx.target, _target_deferred_boot_hooks(ctx))
 
     hooks_dir = ctx.target / "etc/pacman.d/hooks"
     for name in _target_deferred_boot_hooks(ctx):
@@ -7715,12 +7746,17 @@ def cleanup_bind_mounts(ctx: InstallContext) -> None:
 
 
 def cleanup_target_hook_masks(ctx: InstallContext) -> None:
-    """Restore the target's deferred boot hooks. Idempotent, and a no-op when
+    """Restore the install's live and target deferred boot hooks. Idempotent, and a no-op when
     nothing was masked, so main()'s finally can call it on any exit path: an
     interrupt must never leave the installed system with its UKI rebuild hook
     pointing at /dev/null. Every hook either boot loader defers: a hook
     that was not masked is left as it is."""
-    _unmask_mkinitcpio_pacman_hooks(ctx, ctx.target, SYSTEMD_BOOT_DEFERRED_HOOKS)
+    _unmask_mkinitcpio_pacman_hooks(ctx, root=None)
+
+
+def cleanup_hook_masks(ctx: InstallContext) -> None:
+    # Also restore live masks if the package phase failed while setting them up.
+    cleanup_target_hook_masks(ctx)
 
 
 def cleanup_protected_state(ctx: InstallContext) -> None:
@@ -7730,7 +7766,11 @@ def cleanup_protected_state(ctx: InstallContext) -> None:
     intentionally keep the target mounted until reboot. For orchestrator-driven
     free-space installs, also removes ONLY the partitions created in this run.
     """
-    if not ctx.is_protected:
+    target = ctx.state.get("verified_protected_target")
+    if target is None and ctx.state.get("free_space_created_parts"):
+        # A validated free-space plan can fail before its new mounts exist.
+        target = ctx.target
+    if target is None:
         return
 
     # Before the release unmounts it: the firmware and Windows' ESP get back what
@@ -7754,8 +7794,10 @@ def cleanup_protected_state(ctx: InstallContext) -> None:
     # explicitly because a failure between luksOpen and mount leaves it open
     # with nothing in the mount table for the release to see. On failure the
     # script names the holders on stderr; surface that in the install log.
+    # Release only the accepted mount tree. The helper discovers the mappers
+    # backing that tree, so a rejected input cannot name a cleanup target.
     result = subprocess.run(
-        ["omarchy-release-install-target", str(ctx.target), "omarchy_root"],
+        ["omarchy-release-install-target", str(target), * (["omarchy_root"] if ctx.state.get("free_space_created_parts") else [])],
         check=False,
         capture_output=True,
         text=True,

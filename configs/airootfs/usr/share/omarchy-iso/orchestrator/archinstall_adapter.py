@@ -464,7 +464,7 @@ def _filesystem_step_tweaks(throwaway_root_fs: bool, *, skip_root_btrfs: bool = 
             info(f"[step] FS.udevadm settle ({settle['calls']} calls: {per_call}): {settle['seconds']:.6f}s")
 
 
-def _write_locale_conf_for_prebuilt(installer, locale_config) -> bool:
+def _write_locale_conf_for_prebuilt(installer, locale_config, *, server: bool = False) -> bool:
     """Write /etc/locale.conf when the root image already compiled this locale.
 
     archinstall's set_locale finds the chosen locale by matching a *commented*
@@ -477,10 +477,13 @@ def _write_locale_conf_for_prebuilt(installer, locale_config) -> bool:
     Check locale.gen first: if the locale is already enabled there, write
     /etc/locale.conf directly and skip set_locale. Anything else falls through
     to archinstall's set_locale to uncomment and compile it.
+    On server installs, also require the selected prebuilt locale to be compiled.
     """
     target = Path(installer.target)
     locale_gen = target / "etc" / "locale.gen"
     if not locale_gen.is_file():
+        if server:
+            raise RuntimeError(f"Missing locale.gen in target: {locale_gen}")
         return False
     lang, encoding = locale_config.sys_lang, locale_config.sys_enc
     # sys_lang may or may not already carry the encoding ("en_US" vs
@@ -492,7 +495,11 @@ def _write_locale_conf_for_prebuilt(installer, locale_config) -> bool:
         None,
     )
     if not enabled:
+        if server:
+            raise RuntimeError(f"No enabled matching entry for {lang} ({encoding}) in {locale_gen}")
         return False
+    if server and not luks_tuning._locale_archive_has_all(target):
+        raise RuntimeError(f"Locale {enabled} is enabled in {locale_gen} but not compiled in target locale archive")
     (target / "etc" / "locale.conf").write_text(f"LANG={enabled}\n")
     info(f"› locale {enabled} is already compiled into the image; wrote locale.conf directly")
     return True
@@ -503,6 +510,7 @@ def perform_filesystem_operations(
     throwaway_root_fs: bool = False,
     *,
     skip_root_btrfs: bool = False,
+    pre_partition: Callable[[], None] | None = None,
 ) -> None:
     """Partition, format, encrypt. archinstall's FilesystemHandler is its own
     object (separate from Installer) so we run it before opening the
@@ -540,6 +548,8 @@ def perform_filesystem_operations(
             elapsed = time.monotonic() - t0
             if elapsed >= 0.05:
                 info(f"[step] FS.pre_attempt_udev_sync: {elapsed:.6f}s")
+            if pre_partition is not None:
+                pre_partition()
             try:
                 handler.perform_filesystem_operations(**fs_kwargs)
                 return
@@ -708,7 +718,7 @@ def install_base_delta(
 
     # Each framework call below has its own [step] timer: the function takes
     # 0.8 s with no package to install, and the timers show where.
-    from .phases_impl import _time_step
+    from .phases_impl import _time_step, _server_edition
 
     with _time_step("DELTA.prepare_fs_and_encrypt"):
         for mod in disk_config.device_modifications:
@@ -739,7 +749,11 @@ def install_base_delta(
             installer.set_vconsole(locale_config)
 
     with _time_step("DELTA.package_delta"):
-        delta = target_missing_packages(installer.target, installer._base_packages)
+        # Server firmware families are selected by the edition manifest.
+        server = _server_edition()
+        packages = (pkg for pkg in installer._base_packages
+                    if not (server and pkg == "linux-firmware"))
+        delta = target_missing_packages(installer.target, packages)
         if delta:
             installer.pacman.strap(delta)
         installer._helper_flags["base-strapped"] = True
@@ -759,7 +773,7 @@ def install_base_delta(
 
     with _time_step("DELTA.locale_and_keyboard"):
         if locale_config:
-            if not _write_locale_conf_for_prebuilt(installer, locale_config):
+            if not _write_locale_conf_for_prebuilt(installer, locale_config, server=server):
                 installer.set_locale(locale_config)
             if locale_config.kb_layout:
                 installer.set_keyboard_language(locale_config.kb_layout)
