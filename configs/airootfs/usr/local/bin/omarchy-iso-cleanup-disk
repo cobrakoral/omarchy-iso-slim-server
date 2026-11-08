@@ -161,14 +161,20 @@ release_and_wipe() {
   # back when the table is re-read. The disk's own signatures go too (an md 0.90
   # member keeps its superblock near the end), all but the partition table.
   for part in $(partitions); do
-    if has_signatures "/dev/$part"; then
+    if [[ -n $disk_seq ]] || has_signatures "/dev/$part"; then
       guard_server_disk
-      wipefs --all --force "/dev/$part" >/dev/null || true
+      if ! wipefs --all --force "/dev/$part" >/dev/null; then
+        echo "Could not erase old signatures on /dev/$part; refusing to continue." >&2
+        return 1
+      fi
     fi
   done
-  if has_signatures --types nogpt,PMBR,dos "$disk"; then
+  if [[ -n $disk_seq ]] || has_signatures --types nogpt,PMBR,dos "$disk"; then
     guard_server_disk
-    wipefs --all --force --types nogpt,PMBR,dos "$disk" >/dev/null || true
+    if ! wipefs --all --force --types nogpt,PMBR,dos "$disk" >/dev/null; then
+      echo "Could not erase old signatures on $disk; refusing to continue." >&2
+      return 1
+    fi
   fi
 }
 
@@ -189,7 +195,7 @@ release_disk() {
   for _ in $(seq 1 20); do
     settle_disk
     guard_server_disk
-    if disk_has_state; then
+    if [[ -n $disk_seq ]] || disk_has_state; then
       # Verify the disk exists and is writable before any teardown, then hold
       # flock -x on a read-only descriptor. Closing an O_RDWR descriptor on a
       # whole disk fires udevd's IN_CLOSE_WRITE watch, which forks (udev-synth)
@@ -205,7 +211,7 @@ release_disk() {
         echo "$disk cannot be opened for writing and locked. Reboot the installer and try again."
         exit 1
       fi
-      release_and_wipe
+      release_and_wipe || exit 1
       guard_server_disk
       blockdev --flushbufs "$disk" 2>/dev/null || true
       blockdev --rereadpt "$disk" 2>/dev/null && released=true
