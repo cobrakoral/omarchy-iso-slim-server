@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# omarchy:summary=Manage and verify the signed server repository
 """Bootstrap the pinned server key, configure Pacman, or check repository policy."""
 
 import argparse

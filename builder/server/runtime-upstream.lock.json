@@ -3,6 +3,7 @@
   "files": {
     "LICENSE": "717ba1949502290f8e47688ae2e323acd06c8ca47aec9f7596b15f678c1af4a2",
     "REVISION": "5b4877dd6bdc334c6176bf0ca319aa657bc3e6c28c3356f005b210ef71104772",
+    "bin/omarchy": "b9d6c7b7cf1cca371adc12289e9529a74cc6888b40cfd4f2b40bd65cb82c86a4",
     "bin/omarchy-cmd-missing": "791f70dda4f3b27da47cdfb5d684dadaa1b79b374ec4523ec1316119a6d71814",
     "bin/omarchy-snapshot": "a154bb5fd33ad3288be4783557887a7207176e9d05bc72585c30e27fea8e3e7b",
     "default/limine/default.conf": "a70caddc25902cecc80751882a9aa391c0f33f177598680e40aaf6ab853be866",

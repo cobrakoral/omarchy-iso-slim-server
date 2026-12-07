@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# omarchy:summary=Validate the deployed server boot artifacts
 """Verify deployed server boot artifacts against the installed kernel."""
 
 import argparse

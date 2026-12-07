@@ -1,4 +1,7 @@
 #!/bin/bash
+# omarchy:summary=Update server packages with a protected snapshot and boot validation
+# omarchy:args=[-y]
+# omarchy:requires-sudo=true
 # Minimal applicable pipeline: lock, pre-update snapshot, full upgrade, boot check.
 set -Eeuo pipefail
 umask 077

@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# omarchy:summary=Run or inspect reviewed server migrations
 """Run only explicitly reviewed server/shared migrations, with durable receipts."""
 
 import argparse
