@@ -68,6 +68,7 @@ class InstallDiskReleaseTest(unittest.TestCase):
     def ctx(self):
         return types.SimpleNamespace(
             is_protected=False,
+            encrypt=True,
             user_configuration=copy.deepcopy(FULL_DISK),
             user_credentials={"encryption_password": "pw"},
             omarchy_install={},

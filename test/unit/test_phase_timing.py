@@ -221,6 +221,9 @@ class PhaseMonotonicTimingTest(unittest.TestCase):
 
 
 class ConditionalBuildPhasesTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(phases_impl, "_server_edition", return_value=False))
+
     def _make_ctx(self, target, **overrides):
         defaults = dict(
             target=target,

@@ -711,6 +711,7 @@ class SystemdBootInstallTest(unittest.TestCase):
         self.finalize_beside_windows(firmware)
         self.assertNotEqual(firmware.order, before["order"])
         # Then something fails, after the firmware was pointed at the install.
+        self.ctx.state["verified_protected_target"] = self.ctx.target
         with mock.patch.object(phases.subprocess, "run", firmware.run), \
                 mock.patch.object(phases, "rollback_free_space_parts"):
             phases.cleanup_protected_state(self.ctx)

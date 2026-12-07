@@ -104,6 +104,9 @@ def _full_initramfs_listing(*extra_modules: str) -> str:
 
 
 class Tpm2DiskUnlockPhaseTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(phases_impl, "_server_edition", return_value=False))
+
     def test_build_phases_schedules_tpm2_after_factory_snapshot_for_normal_installs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

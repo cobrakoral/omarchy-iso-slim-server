@@ -200,7 +200,8 @@ class KernelSelectionTest(unittest.TestCase):
                 header_release.write_text("7.2.9-1-aarch64-ARCH\n")
                 phases_impl._validate_kernel_headers(ctx)
 
-    def test_boot_validation_uses_default_or_explicit_kernel(self):
+    @mock.patch.object(phases_impl, "_server_edition", return_value=False)
+    def test_boot_validation_uses_default_or_explicit_kernel(self, _edition):
         for storage, configuration, expected in [
             ({}, {}, "linux-omarchy"),
             ({}, {"kernels": ["linux-t2"]}, "linux-t2"),
@@ -243,7 +244,8 @@ class KernelSelectionTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "missing or empty"):
                         phases_impl.validate_boot(ctx)
 
-    def test_boot_validation_requires_the_selected_kernels_own_uki(self):
+    @mock.patch.object(phases_impl, "_server_edition", return_value=False)
+    def test_boot_validation_requires_the_selected_kernels_own_uki(self, _edition):
         # The image's stock kernel and the selected linux-t2 are both
         # installed; only the prebuilt stock UKI made it to the ESP.
         with tempfile.TemporaryDirectory() as tmp:

@@ -178,6 +178,12 @@ release_and_wipe() {
   fi
 }
 
+reread_disk() {
+  guard_server_disk
+  blockdev --flushbufs "$disk" 2>/dev/null || true
+  blockdev --rereadpt "$disk" 2>/dev/null
+}
+
 # Wait for udevd to drain its queue after dropping our lock, delegating to the
 # shared EVENT_LOCKED settle watchdog in disk-partitioning.sh.
 settle_disk() {
@@ -212,15 +218,11 @@ release_disk() {
         exit 1
       fi
       release_and_wipe || exit 1
-      guard_server_disk
-      blockdev --flushbufs "$disk" 2>/dev/null || true
-      blockdev --rereadpt "$disk" 2>/dev/null && released=true
+      reread_disk && released=true
       exec {lock}<&-
       udevadm trigger --action=change "$disk" 2>/dev/null || true
     else
-      guard_server_disk
-      blockdev --flushbufs "$disk" 2>/dev/null || true
-      blockdev --rereadpt "$disk" 2>/dev/null && released=true
+      reread_disk && released=true
     fi
     $released && break
     sleep 0.2

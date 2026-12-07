@@ -496,7 +496,8 @@ class OemSetupTest(unittest.TestCase):
         from orchestrator import main
 
         def phases(ctx):
-            return [name for name, _ in main.build_phases(ctx)]
+            with mock.patch.object(phases_impl, "_server_edition", return_value=False):
+                return [name for name, _ in main.build_phases(ctx)]
 
         self.assertNotIn("Running OEM setup", phases(make_ctx(self.target)))
         self.assertNotIn("Running OEM setup", phases(make_ctx(self.target, oem_dir=self.oem)))

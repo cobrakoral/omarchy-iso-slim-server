@@ -6,7 +6,7 @@ export TMPDIR=/server-cache/tmp
 mkdir -p "$TMPDIR"
 trap 'chown -R "${HOST_UID}:${HOST_GID}" /out /server-cache' EXIT
 pacman-key --init
-pacman --noconfirm -Syu archiso arch-install-scripts btrfs-progs git sudo base-devel grub jq
+pacman --noconfirm -Syu archiso arch-install-scripts btrfs-progs git sudo base-devel grub jq squashfs-tools
 pacman-key --add /builder/omarchy.gpg
 pacman-key --lsign-key 40DFB630FF42BCFFB047046CF0134EE680CAC571
 online=/tmp/server-online.conf
@@ -124,8 +124,8 @@ install -m755 /usr/local/bin/omarchy-image-write "$work/airootfs/usr/local/bin/o
 image_dir="$work/work/iso/arch/x86_64"
 mkdir -p "$image_dir"
 OMARCHY_IMAGE_LOCALDB_COPY=/server-cache/image-localdb \
- bash /builder/build-root-image.sh /tmp/server-image.conf "$image_dir/omarchy-root.img.zst" "${target[@]}" omarchy-server
-(cd "$image_dir" && sha256sum omarchy-root.img.zst > omarchy-root.img.zst.sha256)
+ bash /builder/build-root-image.sh /tmp/server-image.conf "$image_dir/omarchy-root.sfs" "${target[@]}" omarchy-server
+(cd "$image_dir" && sha256sum omarchy-root.sfs > omarchy-root.sfs.sha256)
 for namespace in users groups; do
   install -m644 "/server-cache/image-localdb/server-system-$namespace" \
     "$work/airootfs/usr/share/omarchy-iso/server-system-$namespace"

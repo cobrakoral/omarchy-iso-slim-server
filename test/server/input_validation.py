@@ -592,9 +592,10 @@ class DiskSignatureCleanupTests(unittest.TestCase):
     def run_wipe(self, failure):
         script = (ROOT / "configs/airootfs/usr/local/bin/omarchy-iso-cleanup-disk").read_text()
         function = "release_and_wipe() {" + script.split("release_and_wipe() {", 1)[1].split("\n}\n", 1)[0] + "\n}"
+        reread = "reread_disk() {" + script.split("reread_disk() {", 1)[1].split("\n}\n", 1)[0] + "\n}"
         shell = "\n".join((
-            "set -uo pipefail", function,
-            'disk=/dev/fake-disk; disk_name=fake-disk',
+            "set -uo pipefail", function, reread,
+            'disk=/dev/fake-disk; disk_name=fake-disk; disk_seq=1',
             'partitions() { echo fake-disk1; }',
             'guard_server_disk() { :; }',
             'unuse() { :; }',
@@ -605,7 +606,7 @@ class DiskSignatureCleanupTests(unittest.TestCase):
             '  echo "WIPED $*" >&2',
             '}',
             'blockdev() { echo "BLOCKDEV $*"; [[ $FAIL != reread || $1 != --rereadpt ]]; }',
-            'if release_and_wipe; then echo CLEANUP_SUCCEEDED; else echo CLEANUP_REFUSED; fi',
+            'if release_and_wipe && reread_disk; then echo CLEANUP_SUCCEEDED; else echo CLEANUP_REFUSED; fi',
         ))
         return subprocess.run(["bash", "-c", shell], capture_output=True, text=True,
                               env=dict(os.environ, FAIL=failure), check=True)

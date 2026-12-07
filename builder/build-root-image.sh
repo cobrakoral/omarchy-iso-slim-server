@@ -1278,6 +1278,8 @@ image_kver=$(ls -1 "$root/usr/lib/modules/" | grep -E '^[0-9]+\.' | head -1)
 # The output directory persists between builds: no layer from an older one.
 rm -f "${output%/*}"/omarchy-layer.*.tar.zst
 if [[ ${OMARCHY_EDITION:-desktop} == server ]]; then
+  stage_async=0
+  prebuilt_async=0
   echo "Server: build the machine-specific UKI at install time (no Plymouth)."
 elif [[ -z $image_kver ]]; then
   echo "WARNING: no kernel version found under /usr/lib/modules/; skipping the UKI pre-build"
@@ -1647,7 +1649,7 @@ fi
 
 # Hardware layers, now that the image's tree is final: each is the difference
 # its packages make to the image as it ships.
-if [[ -n $image_kver ]]; then
+if [[ -n $image_kver && ${OMARCHY_EDITION:-desktop} != server ]]; then
   hardware_layers_async=$(( stage_async || prebuilt_async ))
   build_hardware_layers
 fi
